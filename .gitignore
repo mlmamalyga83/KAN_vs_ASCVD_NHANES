@@ -25,3 +25,8 @@ results/figures/
 .venv/
 venv/
 env/
+
+# NHANES raw XPT
+NHANES/*.xpt
+NHANES/
+
