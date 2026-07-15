@@ -1,0 +1,27 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# NHANES raw data (large XPT files)
+data/*.xpt
+data/NHANES_raw_merged.csv
+data/NHANES_cardio.csv
+
+# ML models (regenerated)
+models/*.pkl
+models/*.json
+models/*.pth
+
+# Results (regenerated)
+results/tables/
+results/figures/
+
+# Environment
+.venv/
+venv/
+env/
