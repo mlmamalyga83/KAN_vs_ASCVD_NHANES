@@ -30,3 +30,7 @@ env/
 NHANES/*.xpt
 NHANES/
 
+
+# Paper draft
+paper/draft.md
+paper/*.pdf
