@@ -19,8 +19,9 @@ sys.path.insert(0, os.path.join(proj, 'notebooks'))
 # Импорт наших функций
 from utils import (
     load_cycle, rename_nhanes_columns, prepare_features,
-    compute_ascvd_series, verify_ascvd, map_race_nhanes
+    compute_prevent_series, compute_egfr_2021,
 )
+import traceback
 
 warnings.filterwarnings('ignore')
 np.random.seed(42)
@@ -42,8 +43,9 @@ file_specs = [
     ('BPQ', ['BPQ020', 'BPQ050A']),
     ('SMQ', ['SMQ020']),
     ('DIQ', ['DIQ010']),
-    ('MCQ', ['MCQ160b', 'MCQ160c', 'MCQ160d', 'MCQ160e', 'MCQ160f']),
+    ('MCQ', ['MCQ160B', 'MCQ160C', 'MCQ160D', 'MCQ160E', 'MCQ160F']),
     ('ALQ', ['ALQ111', 'ALQ121']),
+    ('BIOPRO', ['LBXSCR']),
 ]
 
 print('Спецификация загрузки:')
@@ -68,6 +70,11 @@ df.head(3)
 
 # Переименование колонок
 df = rename_nhanes_columns(df)
+# Добавляем креатинин из BIOPRO
+if 'LBXSCR' in df.columns:
+    df['creatinine'] = df['LBXSCR']
+    print(f'  creatinine: пропусков={df["creatinine"].isna().sum()}, '
+          f'mean={df["creatinine"].mean():.2f} мг/дл')
 print('После rename:')
 print(list(df.columns[:15]))
 
@@ -77,6 +84,17 @@ print('После prepare_features:')
 print(f'  bp_sys: пропусков={df["bp_sys"].isna().sum()}, среднее={df["bp_sys"].mean():.1f}')
 print(f'  treated_htn: 1={sum(df["treated_htn"]==1)}, 0={sum(df["treated_htn"]==0)}')
 print(f'  race_white_black: White/Other={sum(df["race_white_black"]==0)}, Black={sum(df["race_white_black"]==1)}')
+
+# Вычисление eGFR (CKD-EPI 2021, race-free)
+if 'creatinine' in df.columns:
+    df['egfr'] = compute_egfr_2021(
+        df['creatinine'].values,
+        df['age'].values,
+        df['gender'].values == 1  # is_male
+    )
+    print(f'  eGFR: пропусков={df["egfr"].isna().sum()}, mean={df["egfr"].mean():.1f}')
+else:
+    print('  WARNING: creatinine not found, eGFR not computed')
 
 # Создание целевой переменной CVD
 # CVD = ИСТИНА если хотя бы один из 5 диагнозов
@@ -111,34 +129,31 @@ ax[1].set_xlabel('Возраст (лет)'); ax[1].set_ylabel('Количест�
 ax[1].set_title('Возраст по группам CVD'); ax[1].legend()
 plt.tight_layout(); plt.show()
 
-# Верификация ASCVD перед вычислением
-print('Верификация ASCVD коэффициентов...')
-verify_ascvd()
+# Вычисление PREVENT для всех пациентов
+print('Вычисление PREVENT Risk Score...')
+df['prevent_risk'] = compute_prevent_series(df)
+print('PREVENT вычислен для всех пациентов')
+print(df['prevent_risk'].describe())
 
-# Вычисление ASCVD для всех пациентов
-df['ascvd_risk'] = compute_ascvd_series(df)
-print('ASCVD вычислен для всех пациентов')
-print(df['ascvd_risk'].describe())
-
-# Распределение ASCVD риска
+# Распределение PREVENT риска
 fig, ax = plt.subplots(figsize=(10, 4))
-ax.hist(df['ascvd_risk'], bins=50, edgecolor='black', alpha=0.7)
+ax.hist(df['prevent_risk'], bins=50, edgecolor='black', alpha=0.7)
 ax.axvline(0.075, color='orange', linestyle='--', label='Порог 7.5%')
 ax.axvline(0.20, color='red', linestyle='--', label='Порог 20%')
-ax.set_xlabel('10-летний ASCVD риск'); ax.set_ylabel('Количество')
-ax.set_title('Распределение ASCVD Risk Score'); ax.legend()
+ax.set_xlabel('10-летний PREVENT Total CVD риск'); ax.set_ylabel('Количество')
+ax.set_title('Распределение PREVENT Risk Score'); ax.legend()
 plt.show()
 
-low = sum(df['ascvd_risk'] < 0.075)
-border = sum((df['ascvd_risk'] >= 0.075) & (df['ascvd_risk'] < 0.20))
-high = sum(df['ascvd_risk'] >= 0.20)
+low = sum(df['prevent_risk'] < 0.075)
+border = sum((df['prevent_risk'] >= 0.075) & (df['prevent_risk'] < 0.20))
+high = sum(df['prevent_risk'] >= 0.20)
 print(f'Низкий риск (<7.5%): {low} ({low/len(df)*100:.1f}%)')
 print(f'Пограничный (7.5-20%): {border} ({border/len(df)*100:.1f}%)')
 print(f'Высокий риск (>20%): {high} ({high/len(df)*100:.1f}%)')
 
-# Сохраняем с ASCVD
-df.to_csv(os.path.join(proj, 'data', 'NHANES_with_ASCVD.csv'), index=False)
-print(f'OK: NHANES_with_ASCVD.csv сохранён ({df.shape[0]} записей)')
+# Сохраняем с PREVENT
+df.to_csv(os.path.join(proj, 'data', 'NHANES_with_PREVENT.csv'), index=False)
+print(f'OK: NHANES_with_PREVENT.csv сохранён ({df.shape[0]} записей)')
 
 # Определяем признаки для ML-моделей
 predictors = [
@@ -155,7 +170,7 @@ print(f'Признаки для ML ({len(predictors)}): {predictors}')
 
 X = df[predictors].copy()
 y = df['cvd'].copy()
-ascvd = df['ascvd_risk'].copy()
+prevent = df['prevent_risk'].copy()
 
 # Пропуски в признаках
 missing = X.isna().sum()
@@ -168,14 +183,14 @@ else:
     print('Пропусков в признаках нет')
 
 # Stratified split
-X_train, X_test, y_train, y_test, ascvd_train, ascvd_test = train_test_split(
-    X, y, ascvd, test_size=0.2, stratify=y, random_state=42
+X_train, X_test, y_train, y_test, prevent_train, prevent_test = train_test_split(
+    X, y, prevent, test_size=0.2, stratify=y, random_state=42
 )
 
 print(f'Train: {X_train.shape[0]} записей, CVD={y_train.mean()*100:.1f}%')
 print(f'Test:  {X_test.shape[0]} записей, CVD={y_test.mean()*100:.1f}%')
-print(f'ASCVD train: mean={ascvd_train.mean()*100:.1f}%')
-print(f'ASCVD test:  mean={ascvd_test.mean()*100:.1f}%')
+print(f'PREVENT train: mean={prevent_train.mean()*100:.1f}%')
+print(f'PREVENT test:  mean={prevent_test.mean()*100:.1f}%')
 
 # Feature engineering на TRAIN
 X_train['age_sq'] = X_train['age'] ** 2
@@ -227,7 +242,7 @@ joblib.dump({
     'X_train': X_train, 'X_test': X_test,
     'X_train_scaled': X_train_scaled, 'X_test_scaled': X_test_scaled,
     'y_train': y_train, 'y_test': y_test,
-    'ascvd_train': ascvd_train, 'ascvd_test': ascvd_test,
+    'prevent_train': prevent_train, 'prevent_test': prevent_test,
     'scaler': scaler, 'imputer': imputer,
     'predictors': predictors, 'num_cols': num_cols
 }, os.path.join(proj, 'data', 'preprocessed_data.pkl'))

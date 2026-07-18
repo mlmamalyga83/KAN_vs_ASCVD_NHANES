@@ -87,3 +87,17 @@ class KAN(nn.Module):
                 h = self.layers[0](xi)
                 phi_values[i] = h.sum().item()
         return x_range.numpy(), phi_values.numpy()
+
+    def get_pred_vs_feature(self, x, feature_idx, n_points=200):
+        """Возвращает вероятность CVD (полный проход сети) при изменении одного признака."""
+        means = x.mean(dim=0).unsqueeze(0)
+        fmin, fmax = x[:, feature_idx].min().item(), x[:, feature_idx].max().item()
+        x_range = torch.linspace(fmin, fmax, n_points)
+        pred_values = torch.zeros(n_points)
+        with torch.no_grad():
+            for i in range(n_points):
+                xi = means.clone()
+                xi[0, feature_idx] = x_range[i]
+                output = self(xi)
+                pred_values[i] = torch.sigmoid(output).item()
+        return x_range.numpy(), pred_values.numpy()
